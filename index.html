@@ -52,7 +52,6 @@
       z-index: 5;
     }
 
-    /* Menu collassabile nell'angolo in basso a destra */
     .menu-dock {
       position: fixed;
       bottom: max(18px, env(safe-area-inset-bottom));
@@ -198,7 +197,6 @@
       uLegL: 0.72
     };
 
-    // Ordine di priorità per la presa col dito (testa e braccia prima di gambe e busto)
     const GRAB_PRIORITY = {
       head: 6,
       lArmR: 5,
@@ -281,7 +279,6 @@
     }
 
     const engine = Engine.create();
-    // Partenza con Gravità OFF
     let gravityOn = false;
     engine.gravity.y = 0;
 
@@ -318,7 +315,7 @@
     function createWalls() {
       if (walls.length) World.remove(engine.world, walls);
       const t = 80;
-      const bottomOffset = 14; // tutto lo schermo libero in basso
+      const bottomOffset = 14;
       walls = [
         Bodies.rectangle(width / 2, -t / 2, width + 200, t, { isStatic: true }),
         Bodies.rectangle(width / 2, height - bottomOffset + t / 2, width + 200, t, { isStatic: true }),
@@ -405,13 +402,13 @@
         { ...common, renderMeta: { key: 'head', ...headSize, physW: headSize.drawW * 0.88, physH: headSize.drawH * 0.88, z: 5 } }
       );
 
-      // Angolo di partenza a braccia aperte (~55 gradi verso l'esterno)
-      const openArmAngle = 0.95;
+      // Braccia aperte e distese (~63° verso l'esterno)
+      const openArmAngle = 1.1;
 
-      // Braccio destro (sinistra sullo schermo) aperto verso sinistra
+      // Braccio destro (sinistra sullo schermo)
       const shRWorld = { x: cx - shoulderX, y: cy + shoulderY };
-      const uArmRShLocal = { x: 0, y: -uArmRSize.drawH * 0.34 };
-      const uArmRPos = Vector.sub(shRWorld, Vector.rotate(uArmRShLocal, openArmAngle));
+      const uArmRShOffset = Vector.rotate({ x: 0, y: -uArmRSize.drawH * 0.34 }, openArmAngle);
+      const uArmRPos = Vector.sub(shRWorld, uArmRShOffset);
       const uArmR = Bodies.rectangle(
         uArmRPos.x, uArmRPos.y, uArmPhysW, uArmRSize.drawH * 0.85,
         {
@@ -421,9 +418,10 @@
         }
       );
 
-      const elbowRWorld = Vector.add(uArmRPos, Vector.rotate({ x: uArmElbowX, y: uArmElbowY }, openArmAngle));
-      const lArmRElbowLocal = { x: lArmElbowX, y: lArmElbowY };
-      const lArmRPos = Vector.sub(elbowRWorld, Vector.rotate(lArmRElbowLocal, openArmAngle));
+      const uArmRElbowOffset = Vector.rotate({ x: uArmElbowX, y: uArmElbowY }, openArmAngle);
+      const lArmRElbowOffset = Vector.rotate({ x: lArmElbowX, y: lArmElbowY }, openArmAngle);
+      const elbowRWorld = Vector.add(uArmRPos, uArmRElbowOffset);
+      const lArmRPos = Vector.sub(elbowRWorld, lArmRElbowOffset);
       const lArmR = Bodies.rectangle(
         lArmRPos.x, lArmRPos.y, lArmPhysW, lArmRSize.drawH * 0.85,
         {
@@ -433,10 +431,10 @@
         }
       );
 
-      // Braccio sinistro (destra sullo schermo) aperto verso destra
+      // Braccio sinistro (destra sullo schermo)
       const shLWorld = { x: cx + shoulderX, y: cy + shoulderY };
-      const uArmLShLocal = { x: 0, y: -uArmLSize.drawH * 0.34 };
-      const uArmLPos = Vector.sub(shLWorld, Vector.rotate(uArmLShLocal, -openArmAngle));
+      const uArmLShOffset = Vector.rotate({ x: 0, y: -uArmLSize.drawH * 0.34 }, -openArmAngle);
+      const uArmLPos = Vector.sub(shLWorld, uArmLShOffset);
       const uArmL = Bodies.rectangle(
         uArmLPos.x, uArmLPos.y, uArmPhysW, uArmLSize.drawH * 0.85,
         {
@@ -446,9 +444,10 @@
         }
       );
 
-      const elbowLWorld = Vector.add(uArmLPos, Vector.rotate({ x: -uArmElbowX, y: uArmElbowY }, -openArmAngle));
-      const lArmLElbowLocal = { x: -lArmElbowX, y: lArmElbowY };
-      const lArmLPos = Vector.sub(elbowLWorld, Vector.rotate(lArmLElbowLocal, -openArmAngle));
+      const uArmLElbowOffset = Vector.rotate({ x: -uArmElbowX, y: uArmElbowY }, -openArmAngle);
+      const lArmLElbowOffset = Vector.rotate({ x: -lArmElbowX, y: lArmElbowY }, -openArmAngle);
+      const elbowLWorld = Vector.add(uArmLPos, uArmLElbowOffset);
+      const lArmLPos = Vector.sub(elbowLWorld, lArmLElbowOffset);
       const lArmL = Bodies.rectangle(
         lArmLPos.x, lArmLPos.y, lArmPhysW, lArmLSize.drawH * 0.85,
         {
@@ -499,22 +498,22 @@
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: -shoulderX, y: shoulderY },
-          bodyB: uArmR, pointB: uArmRShLocal
+          bodyB: uArmR, pointB: uArmRShOffset
         }),
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: shoulderX, y: shoulderY },
-          bodyB: uArmL, pointB: uArmLShLocal
+          bodyB: uArmL, pointB: uArmLShOffset
         }),
         Constraint.create({
           ...jointOpt,
-          bodyA: uArmR, pointA: { x: uArmElbowX, y: uArmElbowY },
-          bodyB: lArmR, pointB: lArmRElbowLocal
+          bodyA: uArmR, pointA: uArmRElbowOffset,
+          bodyB: lArmR, pointB: lArmRElbowOffset
         }),
         Constraint.create({
           ...jointOpt,
-          bodyA: uArmL, pointA: { x: -uArmElbowX, y: uArmElbowY },
-          bodyB: lArmL, pointB: lArmLElbowLocal
+          bodyA: uArmL, pointA: uArmLElbowOffset,
+          bodyB: lArmL, pointB: lArmLElbowOffset
         }),
         Constraint.create({
           ...jointOpt,
@@ -555,7 +554,6 @@
       };
     }
 
-    // Distanza precisa dal rettangolo ruotato del pezzo (0 se il dito è dentro)
     function distToPart(body, point) {
       const local = Vector.rotate(Vector.sub(point, body.position), -body.angle);
       const hw = (body.renderMeta.physW || 40) * 0.55;
@@ -566,14 +564,12 @@
     }
 
     function findPartAt(point) {
-      // 1. Controllo diretto: se il dito tocca più parti sovrapposte, vince quella con priorità più alta (testa/braccia > gambe/busto)
       const hits = Query.point(puppetParts, point);
       if (hits.length > 0) {
         hits.sort((a, b) => (GRAB_PRIORITY[b.renderMeta.key] || 0) - (GRAB_PRIORITY[a.renderMeta.key] || 0));
         return hits[0];
       }
 
-      // 2. Tolleranza touch (28px dal bordo reale dell'arto), scegliendo il più vicino con leggero bonus a testa/braccia
       let best = null;
       let bestScore = 28;
       for (const body of puppetParts) {
@@ -603,11 +599,11 @@
           try { canvas.setPointerCapture(e.pointerId); } catch {}
         }
 
-        const localPoint = Vector.rotate(Vector.sub(pt, body.position), -body.angle);
+        const worldOffset = Vector.sub(pt, body.position);
         dragConstraint = Constraint.create({
           pointA: { x: pt.x, y: pt.y },
           bodyB: body,
-          pointB: localPoint,
+          pointB: worldOffset,
           stiffness: 0.28,
           damping: 0.12,
           length: 0
@@ -844,7 +840,6 @@
       requestAnimationFrame(loop);
     }
 
-    // Menu collassabile
     const menuPanel = document.getElementById('controls-panel');
     const menuToggle = document.getElementById('btn-menu-toggle');
     menuToggle.addEventListener('click', () => {
