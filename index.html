@@ -228,9 +228,9 @@
     function buildPuppet() {
       if (puppetComposite) World.remove(engine.world, puppetComposite);
 
-      const s = Math.min(width / 430, (height - 150) / 600, 1.3);
+      const s = Math.min(width / 440, (height - 150) / 640, 1.25);
       const cx = width / 2;
-      const cy = height * 0.41;
+      const cy = height * 0.39;
 
       const group = Body.nextGroup(true);
       const common = {
@@ -239,34 +239,39 @@
         restitution: 0.2
       };
 
-      // Dimensioni proporzionate 1:1
-      const torsoSize = sizeFromHeight('torso', 210 * s);
-      const headSize  = sizeFromHeight('head_idle', 102 * s);
-      const uArmRSize = sizeFromHeight('uArmR', 112 * s);
-      const lArmRSize = sizeFromHeight('lArmR', 132 * s);
-      const uArmLSize = sizeFromHeight('uArmL', 112 * s);
-      const lArmLSize = sizeFromHeight('lArmL', 132 * s);
-      const uLegRSize = sizeFromHeight('uLegR', 162 * s);
-      const lLegRSize = sizeFromHeight('lLegR', 172 * s);
-      const uLegLSize = sizeFromHeight('uLegL', 162 * s);
-      const lLegLSize = sizeFromHeight('lLegL', 172 * s);
+      // Proporzioni ricalibrate: cosce più grandi, polpacci e avambracci bilanciati
+      const torsoSize = sizeFromHeight('torso', 215 * s);
+      const headSize  = sizeFromHeight('head_idle', 98 * s);
+      const uArmRSize = sizeFromHeight('uArmR', 115 * s);
+      const lArmRSize = sizeFromHeight('lArmR', 122 * s);
+      const uArmLSize = sizeFromHeight('uArmL', 115 * s);
+      const lArmLSize = sizeFromHeight('lArmL', 122 * s);
+      const uLegRSize = sizeFromHeight('uLegR', 220 * s);
+      const lLegRSize = sizeFromHeight('lLegR', 155 * s);
+      const uLegLSize = sizeFromHeight('uLegL', 220 * s);
+      const lLegLSize = sizeFromHeight('lLegL', 155 * s);
 
-      // Punti di ancoraggio relativi
-      const shoulderX = torsoSize.drawW * 0.41;
-      const shoulderY = -torsoSize.drawH * 0.23;
+      // Punti di ancoraggio
+      const shoulderX = torsoSize.drawW * 0.38;
+      const shoulderY = -torsoSize.drawH * 0.18;
 
-      const uArmElbowX = uArmRSize.drawW * 0.06;
-      const uArmElbowY = uArmRSize.drawH * 0.36;
-      const lArmElbowX = -lArmRSize.drawW * 0.16;
-      const lArmElbowY = -lArmRSize.drawH * 0.39;
+      const uArmElbowX = uArmRSize.drawW * 0.05;
+      const uArmElbowY = uArmRSize.drawH * 0.40;
+      const lArmElbowX = -lArmRSize.drawW * 0.10;
+      const lArmElbowY = -lArmRSize.drawH * 0.40;
 
-      const hipX = torsoSize.drawW * 0.21;
-      const hipY = torsoSize.drawH * 0.43;
+      const hipX = torsoSize.drawW * 0.24;
+      const hipY = torsoSize.drawH * 0.41;
 
-      const uLegKneeY = uLegRSize.drawH * 0.33;
-      const lLegKneeY = -lLegRSize.drawH * 0.40;
+      const uLegKneeY = uLegRSize.drawH * 0.32;
+      const lLegKneeY = -lLegRSize.drawH * 0.41;
 
-      // Posizioni di spawn già allineate sui giunti
+      // Hitbox fisiche simmetriche tra destra e sinistra per evitare sbilanciamenti
+      const uArmPhysW = 38 * s;
+      const lArmPhysW = 34 * s;
+      const uLegPhysW = 54 * s;
+      const lLegPhysW = 44 * s;
+
       const torso = Bodies.rectangle(cx, cy, torsoSize.drawW * 0.85, torsoSize.drawH * 0.9, {
         ...common,
         renderMeta: { key: 'torso', ...torsoSize, z: 4 }
@@ -281,35 +286,31 @@
 
       // Braccio destro (sinistra sullo schermo)
       const uArmRX = cx - shoulderX;
-      const uArmRY = cy + shoulderY + uArmRSize.drawH * 0.34;
+      const uArmRY = cy + shoulderY + uArmRSize.drawH * 0.35;
       const uArmR = Bodies.rectangle(
-        uArmRX, uArmRY,
-        uArmRSize.drawW * 0.78, uArmRSize.drawH * 0.85,
+        uArmRX, uArmRY, uArmPhysW, uArmRSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'uArmR', ...uArmRSize, z: 3 } }
       );
 
       const lArmRX = uArmRX + uArmElbowX - lArmElbowX;
       const lArmRY = uArmRY + uArmElbowY - lArmElbowY;
       const lArmR = Bodies.rectangle(
-        lArmRX, lArmRY,
-        lArmRSize.drawW * 0.72, lArmRSize.drawH * 0.85,
+        lArmRX, lArmRY, lArmPhysW, lArmRSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'lArmR', ...lArmRSize, z: 2 } }
       );
 
       // Braccio sinistro (destra sullo schermo)
       const uArmLX = cx + shoulderX;
-      const uArmLY = cy + shoulderY + uArmLSize.drawH * 0.34;
+      const uArmLY = cy + shoulderY + uArmLSize.drawH * 0.35;
       const uArmL = Bodies.rectangle(
-        uArmLX, uArmLY,
-        uArmLSize.drawW * 0.78, uArmLSize.drawH * 0.85,
+        uArmLX, uArmLY, uArmPhysW, uArmLSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'uArmL', ...uArmLSize, z: 3 } }
       );
 
       const lArmLX = uArmLX - uArmElbowX + lArmElbowX;
       const lArmLY = uArmLY + uArmElbowY - lArmElbowY;
       const lArmL = Bodies.rectangle(
-        lArmLX, lArmLY,
-        lArmLSize.drawW * 0.72, lArmLSize.drawH * 0.85,
+        lArmLX, lArmLY, lArmPhysW, lArmLSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'lArmL', ...lArmLSize, z: 2 } }
       );
 
@@ -317,16 +318,14 @@
       const uLegRX = cx - hipX;
       const uLegRY = cy + hipY + uLegRSize.drawH * 0.36;
       const uLegR = Bodies.rectangle(
-        uLegRX, uLegRY,
-        uLegRSize.drawW * 0.78, uLegRSize.drawH * 0.85,
+        uLegRX, uLegRY, uLegPhysW, uLegRSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'uLegR', ...uLegRSize, z: 1 } }
       );
 
       const lLegRX = uLegRX;
       const lLegRY = uLegRY + uLegKneeY - lLegKneeY;
       const lLegR = Bodies.rectangle(
-        lLegRX, lLegRY,
-        lLegRSize.drawW * 0.72, lLegRSize.drawH * 0.85,
+        lLegRX, lLegRY, lLegPhysW, lLegRSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'lLegR', ...lLegRSize, z: 2 } }
       );
 
@@ -334,16 +333,14 @@
       const uLegLX = cx + hipX;
       const uLegLY = cy + hipY + uLegLSize.drawH * 0.36;
       const uLegL = Bodies.rectangle(
-        uLegLX, uLegLY,
-        uLegLSize.drawW * 0.78, uLegLSize.drawH * 0.85,
+        uLegLX, uLegLY, uLegPhysW, uLegLSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'uLegL', ...uLegLSize, z: 1 } }
       );
 
       const lLegLX = uLegLX;
       const lLegLY = uLegLY + uLegKneeY - lLegKneeY;
       const lLegL = Bodies.rectangle(
-        lLegLX, lLegLY,
-        lLegLSize.drawW * 0.72, lLegLSize.drawH * 0.85,
+        lLegLX, lLegLY, lLegPhysW, lLegLSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'lLegL', ...lLegLSize, z: 2 } }
       );
 
@@ -360,14 +357,14 @@
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: -shoulderX, y: shoulderY },
-          bodyB: uArmR, pointB: { x: 0, y: -uArmRSize.drawH * 0.34 }
+          bodyB: uArmR, pointB: { x: 0, y: -uArmRSize.drawH * 0.35 }
         }),
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: shoulderX, y: shoulderY },
-          bodyB: uArmL, pointB: { x: 0, y: -uArmLSize.drawH * 0.34 }
+          bodyB: uArmL, pointB: { x: 0, y: -uArmLSize.drawH * 0.35 }
         }),
-        // Gomiti (compensati orizzontalmente)
+        // Gomiti
         Constraint.create({
           ...jointOpt,
           bodyA: uArmR, pointA: { x: uArmElbowX, y: uArmElbowY },
