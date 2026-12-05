@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>SFONDELLO</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #2b303a 0%, #14171d 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    #stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .hud-top {
+      position: fixed;
+      top: max(14px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f4f6fa;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      font-size: 13px;
+      pointer-events: none;
+    }
+
+    .controls {
+      position: fixed;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 8px;
+      padding: 8px;
+      border-radius: 20px;
+      background: rgba(20, 23, 29, 0.72);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      z-index: 10;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 13px;
+      border-radius: 13px;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:active {
+      transform: scale(0.94);
+    }
+
+    .btn.active {
+      background: #ff5a36;
+      border-color: #ff7b5c;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud-top">SFONDELLO</div>
+  <canvas id="stage"></canvas>
+
+  <div class="controls">
+    <button class="btn active" id="btn-auto" title="Espressione automatica">Auto</button>
+    <button class="btn" id="btn-idle">😐</button>
+    <button class="btn" id="btn-panic">😱</button>
+    <button class="btn" id="btn-tongue">😜</button>
+    <button class="btn" id="btn-gravity">Gravità: ON</button>
+    <button class="btn" id="btn-reset">Reset</button>
+  </div>
+
+  <script>
+    const {
+      Engine, World, Bodies, Body, Constraint,
+      Mouse, MouseConstraint, Composite
+    } = Matter;
+
+    // I PNG sono nella stessa cartella di index.html
+    const ASSET_PATH = './';
+
+    const FILES = {
+      head_idle:   ASSET_PATH + 'head_idle.png',
+      head_panic:  ASSET_PATH + 'head_panic.png',
+      head_tongue: ASSET_PATH + 'head_tongue.png',
+      torso:       ASSET_PATH + 'outfit1_torso.png',
+      uArmR:       ASSET_PATH + 'outfit1_upper_arm_R.png',
+      lArmR:       ASSET_PATH + 'outfit1_lower_arm_R.png',
+      uArmL:       ASSET_PATH + 'outfit1_upper_arm_L.png',
+      lArmL:       ASSET_PATH + 'outfit1_lower_arm_L.png',
+      uLegR:       ASSET_PATH + 'outfit1_upper_leg_R.png',
+      lLegR:       ASSET_PATH + 'outfit1_lower_leg_R.png',
+      uLegL:       ASSET_PATH + 'outfit1_upper_leg_L.png',
+      lLegL:       ASSET_PATH + 'outfit1_lower_leg_L.png'
+    };
+
+    const images = {};
+    let loadedCount = 0;
+    const totalImages = Object.keys(FILES).length;
+
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    function resizeCanvas() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resizeCanvas();
+
+    const engine = Engine.create();
+    engine.gravity.y = 1.1;
+
+    let walls = [];
+    let puppetParts = [];
+    let puppetComposite = null;
+    let mouseConstraint = null;
+
+    let faceMode = 'auto'; // 'auto' | 'idle' | 'panic' | 'tongue'
+    let currentFace = 'head_idle';
+    let gravityOn = true;
+
+    function createWalls() {
+      if (walls.length) World.remove(engine.world, walls);
+      const t = 80;
+      const bottomOffset = 76;
+      walls = [
+        Bodies.rectangle(width / 2, -t / 2, width + 200, t, { isStatic: true }),
+        Bodies.rectangle(width / 2, height - bottomOffset + t / 2, width + 200, t, { isStatic: true }),
+        Bodies.rectangle(-t / 2, height / 2, t, height + 200, { isStatic: true }),
+        Bodies.rectangle(width + t / 2, height / 2, t, height + 200, { isStatic: true })
+      ];
+      World.add(engine.world, walls);
+    }
+
+    function buildPuppet() {
+      if (puppetComposite) World.remove(engine.world, puppetComposite);
+
+      const s = Math.min(width / 420, height / 760, 1.05);
+      const cx = width / 2;
+      const cy = height * 0.42;
+
+      const group = Body.nextGroup(true);
+      const common = {
+        collisionFilter: { group },
+        frictionAir: 0.025,
+        restitution: 0.25
+      };
+
+      const torso = Bodies.rectangle(cx, cy, 110 * s, 165 * s, {
+        ...common,
+        renderMeta: { key: 'torso', drawW: 155 * s, drawH: 195 * s, z: 3 }
+      });
+
+      const head = Bodies.circle(cx, cy - 120 * s, 46 * s, {
+        ...common,
+        renderMeta: { key: 'head', drawW: 118 * s, drawH: 132 * s, z: 5 }
+      });
+
+      // Braccio destro (sinistra sullo schermo)
+      const uArmR = Bodies.rectangle(cx - 72 * s, cy - 28 * s, 40 * s, 96 * s, {
+        ...common,
+        renderMeta: { key: 'uArmR', drawW: 72 * s, drawH: 115 * s, z: 4 }
+      });
+      const lArmR = Bodies.rectangle(cx - 72 * s, cy + 62 * s, 36 * s, 108 * s, {
+        ...common,
+        renderMeta: { key: 'lArmR', drawW: 72 * s, drawH: 128 * s, z: 4 }
+      });
+
+      // Braccio sinistro (destra sullo schermo)
+      const uArmL = Bodies.rectangle(cx + 72 * s, cy - 28 * s, 40 * s, 96 * s, {
+        ...common,
+        renderMeta: { key: 'uArmL', drawW: 72 * s, drawH: 115 * s, z: 4 }
+      });
+      const lArmL = Bodies.rectangle(cx + 72 * s, cy + 62 * s, 36 * s, 108 * s, {
+        ...common,
+        renderMeta: { key: 'lArmL', drawW: 72 * s, drawH: 128 * s, z: 4 }
+      });
+
+      // Gamba destra (sinistra sullo schermo)
+      const uLegR = Bodies.rectangle(cx - 32 * s, cy + 132 * s, 50 * s, 122 * s, {
+        ...common,
+        renderMeta: { key: 'uLegR', drawW: 82 * s, drawH: 145 * s, z: 2 }
+      });
+      const lLegR = Bodies.rectangle(cx - 32 * s, cy + 245 * s, 44 * s, 130 * s, {
+        ...common,
+        renderMeta: { key: 'lLegR', drawW: 78 * s, drawH: 152 * s, z: 1 }
+      });
+
+      // Gamba sinistra (destra sullo schermo)
+      const uLegL = Bodies.rectangle(cx + 32 * s, cy + 132 * s, 50 * s, 122 * s, {
+        ...common,
+        renderMeta: { key: 'uLegL', drawW: 82 * s, drawH: 145 * s, z: 2 }
+      });
+      const lLegL = Bodies.rectangle(cx + 32 * s, cy + 245 * s, 44 * s, 130 * s, {
+        ...common,
+        renderMeta: { key: 'lLegL', drawW: 78 * s, drawH: 152 * s, z: 1 }
+      });
+
+      const jointOpt = { stiffness: 0.85, damping: 0.15, length: 0 };
+
+      const joints = [
+        // Collo
+        Constraint.create({ ...jointOpt, bodyA: torso, pointA: { x: 0, y: -76 * s }, bodyB: head, pointB: { x: 0, y: 42 * s } }),
+        // Spalle
+        Constraint.create({ ...jointOpt, bodyA: torso, pointA: { x: -52 * s, y: -58 * s }, bodyB: uArmR, pointB: { x: 0, y: -38 * s } }),
+        Constraint.create({ ...jointOpt, bodyA: torso, pointA: { x: 52 * s, y: -58 * s }, bodyB: uArmL, pointB: { x: 0, y: -38 * s } }),
+        // Gomiti
+        Constraint.create({ ...jointOpt, bodyA: uArmR, pointA: { x: 0, y: 42 * s }, bodyB: lArmR, pointB: { x: 0, y: -44 * s } }),
+        Constraint.create({ ...jointOpt, bodyA: uArmL, pointA: { x: 0, y: 42 * s }, bodyB: lArmL, pointB: { x: 0, y: -44 * s } }),
+        // Anche
+        Constraint.create({ ...jointOpt, bodyA: torso, pointA: { x: -30 * s, y: 74 * s }, bodyB: uLegR, pointB: { x: 0, y: -50 * s } }),
+        Constraint.create({ ...jointOpt, bodyA: torso, pointA: { x: 30 * s, y: 74 * s }, bodyB: uLegL, pointB: { x: 0, y: -50 * s } }),
+        // Ginocchia
+        Constraint.create({ ...jointOpt, bodyA: uLegR, pointA: { x: 0, y: 54 * s }, bodyB: lLegR, pointB: { x: 0, y: -56 * s } }),
+        Constraint.create({ ...jointOpt, bodyA: uLegL, pointA: { x: 0, y: 54 * s }, bodyB: lLegL, pointB: { x: 0, y: -56 * s } })
+      ];
+
+      puppetParts = [lLegR, lLegL, uLegR, uLegL, torso, uArmR, lArmR, uArmL, lArmL, head];
+      puppetParts.sort((a, b) => a.renderMeta.z - b.renderMeta.z);
+
+      puppetComposite = Composite.create();
+      Composite.add(puppetComposite, [...puppetParts, ...joints]);
+      World.add(engine.world, puppetComposite);
+    }
+
+    function setupMouse() {
+      const mouse = Mouse.create(canvas);
+      mouse.pixelRatio = 1;
+      mouseConstraint = MouseConstraint.create(engine, {
+        mouse,
+        constraint: { stiffness: 0.25, render: { visible: false } }
+      });
+      World.add(engine.world, mouseConstraint);
+    }
+
+    function updateFaceExpression() {
+      if (faceMode !== 'auto') {
+        currentFace = 'head_' + faceMode;
+        return;
+      }
+      const head = puppetParts.find(p => p.renderMeta.key === 'head');
+      const isDragging = !!mouseConstraint.body;
+      const speed = head ? Math.hypot(head.velocity.x, head.velocity.y) : 0;
+
+      if (isDragging || speed > 5.5) {
+        currentFace = 'head_panic';
+      } else {
+        currentFace = 'head_idle';
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, width, height);
+
+      for (const body of puppetParts) {
+        const meta = body.renderMeta;
+        const imgKey = meta.key === 'head' ? currentFace : meta.key;
+        const img = images[imgKey];
+        if (!img || !img.complete) continue;
+
+        ctx.save();
+        ctx.translate(body.position.x, body.position.y);
+        ctx.rotate(body.angle);
+        ctx.drawImage(img, -meta.drawW / 2, -meta.drawH / 2, meta.drawW, meta.drawH);
+        ctx.restore();
+      }
+    }
+
+    function loop() {
+      Engine.update(engine, 1000 / 60);
+      updateFaceExpression();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // Controlli UI
+    const faceBtns = {
+      auto: document.getElementById('btn-auto'),
+      idle: document.getElementById('btn-idle'),
+      panic: document.getElementById('btn-panic'),
+      tongue: document.getElementById('btn-tongue')
+    };
+
+    function setFaceMode(mode) {
+      faceMode = mode;
+      Object.entries(faceBtns).forEach(([k, el]) => {
+        el.classList.toggle('active', k === mode);
+      });
+    }
+
+    Object.entries(faceBtns).forEach(([mode, el]) => {
+      el.addEventListener('click', () => setFaceMode(mode));
+    });
+
+    const btnGravity = document.getElementById('btn-gravity');
+    btnGravity.addEventListener('click', () => {
+      gravityOn = !gravityOn;
+      engine.gravity.y = gravityOn ? 1.1 : 0;
+      btnGravity.textContent = gravityOn ? 'Gravità: ON' : 'Gravità: OFF';
+      btnGravity.classList.toggle('active', !gravityOn);
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      buildPuppet();
+    });
+
+    window.addEventListener('resize', () => {
+      resizeCanvas();
+      createWalls();
+    });
+
+    // Preload immagini e avvio
+    Object.entries(FILES).forEach(([key, src]) => {
+      const img = new Image();
+      img.onload = img.onerror = () => {
+        loadedCount++;
+        if (loadedCount === totalImages) {
+          createWalls();
+          buildPuppet();
+          setupMouse();
+          loop();
+        }
+      };
+      img.src = src;
+      images[key] = img;
+    });
+  </script>
+</body>
+</html>
