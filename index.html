@@ -30,6 +30,7 @@
       display: block;
       width: 100vw;
       height: 100vh;
+      touch-action: none;
     }
 
     .hud-top {
@@ -117,8 +118,7 @@
 
   <script>
     const {
-      Engine, World, Bodies, Body, Constraint,
-      Mouse, MouseConstraint, Composite
+      Engine, World, Bodies, Body, Constraint, Composite, Query, Vector
     } = Matter;
 
     const ASSET_PATH = './';
@@ -157,6 +157,7 @@
     function resizeCanvas() {
       width = window.innerWidth;
       height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = width * dpr;
       canvas.height = height * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -217,7 +218,10 @@
     let puppetParts = [];
     let partsByKey = {};
     let puppetComposite = null;
-    let mouseConstraint = null;
+
+    // Gestione Touch & Mouse nativa (compatibile iPhone / iPad Retina)
+    let activePointerId = null;
+    let dragConstraint = null;
 
     let homeX = width / 2;
     let homeY = height * 0.45;
@@ -260,7 +264,16 @@
       return { drawW: targetH * sp.aspect, drawH: targetH };
     }
 
+    function releaseDrag() {
+      if (dragConstraint) {
+        World.remove(engine.world, dragConstraint);
+        dragConstraint = null;
+      }
+      activePointerId = null;
+    }
+
     function buildPuppet() {
+      releaseDrag();
       if (puppetComposite) World.remove(engine.world, puppetComposite);
 
       const s = Math.min(width / 360, (height - 140) / 565, 1.65);
@@ -442,17 +455,76 @@
       World.add(engine.world, puppetComposite);
     }
 
-    function setupMouse() {
-      const mouse = Mouse.create(canvas);
-      mouse.pixelRatio = 1;
-      mouseConstraint = MouseConstraint.create(engine, {
-        mouse,
-        constraint: { stiffness: 0.25, render: { visible: false } }
-      });
-      World.add(engine.world, mouseConstraint);
+    function getCanvasPoint(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top
+      };
     }
 
-    // Molla elastica morbida verso un punto target (proporzionale alla massa)
+    function findPartAt(point) {
+      // Controllo diretto dal pezzo più in primo piano (z più alto)
+      const reversed = [...puppetParts].reverse();
+      const hits = Query.point(reversed, point);
+      if (hits.length > 0) return hits[0];
+
+      // Tolleranza extra per dita su schermo iPhone/iPad (raggio 42px)
+      let closest = null;
+      let minDist = 42;
+      for (const body of reversed) {
+        const d = Vector.magnitude(Vector.sub(point, body.position));
+        if (d < minDist) {
+          minDist = d;
+          closest = body;
+        }
+      }
+      return closest;
+    }
+
+    function setupPointerControls() {
+      canvas.addEventListener('pointerdown', (e) => {
+        if (activePointerId !== null) return;
+        const pt = getCanvasPoint(e);
+        const body = findPartAt(pt);
+        if (!body) return;
+
+        e.preventDefault();
+        activePointerId = e.pointerId;
+        if (canvas.setPointerCapture) {
+          try { canvas.setPointerCapture(e.pointerId); } catch {}
+        }
+
+        const localPoint = Vector.rotate(Vector.sub(pt, body.position), -body.angle);
+        dragConstraint = Constraint.create({
+          pointA: { x: pt.x, y: pt.y },
+          bodyB: body,
+          pointB: localPoint,
+          stiffness: 0.25,
+          damping: 0.1,
+          length: 0
+        });
+        World.add(engine.world, dragConstraint);
+      }, { passive: false });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== activePointerId || !dragConstraint) return;
+        e.preventDefault();
+        const pt = getCanvasPoint(e);
+        dragConstraint.pointA.x = pt.x;
+        dragConstraint.pointA.y = pt.y;
+      }, { passive: false });
+
+      const onEnd = (e) => {
+        if (e.pointerId !== activePointerId) return;
+        releaseDrag();
+      };
+
+      canvas.addEventListener('pointerup', onEnd);
+      canvas.addEventListener('pointercancel', onEnd);
+      window.addEventListener('blur', releaseDrag);
+    }
+
     function pullTo(body, tx, ty, stiffness, damping) {
       const m = body.mass;
       const fx = (tx - body.position.x) * stiffness * m - body.velocity.x * damping * m;
@@ -460,7 +532,6 @@
       Body.applyForce(body, body.position, { x: fx, y: fy });
     }
 
-    // Stabilizzatore angolare elastico (tiene testa e busto dritti)
     function stabilizeAngle(body, targetAngle, k, d) {
       let diff = targetAngle - body.angle;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -538,7 +609,6 @@
 
       const now = performance.now();
 
-      // Rilevamento beat sui bassi
       if (bass > Math.max(46, avgBass * 1.22) && now - lastBeatTime > 200) {
         lastBeatTime = now;
         beatDir *= -1;
@@ -550,13 +620,11 @@
         }
       }
 
-      // Se l'utente lo sta trascinando col dito, lascia il controllo libero
-      if (mouseConstraint && mouseConstraint.body) return;
+      if (dragConstraint) return;
 
       const { torso, head, lArmR, lArmL, lLegR, lLegL } = partsByKey;
       const s = puppetScale;
 
-      // Compensa gran parte della gravità così resta sempre in piedi e molleggiato
       if (gravityOn) {
         for (const part of puppetParts) {
           Body.applyForce(part, part.position, {
@@ -566,7 +634,6 @@
         }
       }
 
-      // 1. Busto: resta al centro, ondeggia e salta a tempo
       const swayX = Math.sin(now * 0.0045) * 32 * s * (0.2 + smoothEnergy);
       const bounceY = -Math.sin(Math.min(beatPulse, 1) * Math.PI) * 34 * s
                       + Math.sin(now * 0.009) * 8 * s * smoothEnergy;
@@ -575,7 +642,6 @@
       const torsoTilt = beatDir * 0.11 * beatPulse + Math.sin(now * 0.0045) * 0.07 * smoothEnergy;
       stabilizeAngle(torso, torsoTilt, 0.15, 0.28);
 
-      // 2. Testa: sempre dritta sopra le spalle con head-bobbing a ritmo
       const headTx = torso.position.x + Math.sin(torso.angle) * neckDist;
       const headTy = torso.position.y - Math.cos(torso.angle) * neckDist;
       pullTo(head, headTx, headTy, 0.000040, 0.00024);
@@ -583,7 +649,6 @@
       const headTilt = beatDir * 0.16 * beatPulse + Math.sin(now * 0.0085) * 0.12 * smoothEnergy;
       stabilizeAngle(head, headTilt, 0.24, 0.32);
 
-      // 3. Braccia: coreografia a 3 mosse che ruota ogni 4 beat
       const move = Math.floor(beatCount / 4) % 3;
       const armEnergy = Math.min(1, smoothEnergy * 1.15 + beatPulse * 0.5);
       const wave = Math.sin(now * 0.011);
@@ -595,7 +660,6 @@
 
       if (armEnergy > 0.12) {
         if (move === 0) {
-          // Mossa 1: braccia alternate su e giù a tempo
           const liftR = beatDir > 0 ? 1 : 0.15;
           const liftL = beatDir < 0 ? 1 : 0.15;
           handRX = torso.position.x - (105 + 30 * liftR * armEnergy) * s;
@@ -603,14 +667,12 @@
           handLX = torso.position.x + (105 + 30 * liftL * armEnergy) * s;
           handLY = torso.position.y + (45 - 175 * liftL * armEnergy) * s;
         } else if (move === 1) {
-          // Mossa 2: mani in alto che pompano sul ritmo
           const pump = 135 * armEnergy + 45 * beatPulse;
           handRX = torso.position.x - (115 + wave * 24 * armEnergy) * s;
           handRY = torso.position.y + (30 - pump) * s;
           handLX = torso.position.x + (115 - wave * 24 * armEnergy) * s;
           handLY = torso.position.y + (30 - pump) * s;
         } else {
-          // Mossa 3: ondeggiamento laterale disco
           const shift = wave * 75 * armEnergy;
           handRX = torso.position.x - 95 * s + shift;
           handRY = torso.position.y - (55 * armEnergy + 35 * beatPulse) * s;
@@ -622,7 +684,6 @@
       pullTo(lArmR, handRX, handRY, 0.000018, 0.00015);
       pullTo(lArmL, handLX, handLY, 0.000018, 0.00015);
 
-      // 4. Gambe: passo ritmico alternato sotto il busto
       const stepR = beatDir > 0 ? beatPulse * 38 * s : 0;
       const stepL = beatDir < 0 ? beatPulse * 38 * s : 0;
       pullTo(lLegR, torso.position.x - 42 * s, torso.position.y + 265 * s - stepR, 0.000014, 0.00015);
@@ -635,7 +696,7 @@
         return;
       }
       const head = partsByKey.head;
-      const isDragging = !!(mouseConstraint && mouseConstraint.body);
+      const isDragging = !!dragConstraint;
       const speed = head ? Math.hypot(head.velocity.x, head.velocity.y) : 0;
 
       if (performance.now() < danceFaceUntil) {
@@ -720,7 +781,7 @@
         if (loadedCount === totalImages) {
           createWalls();
           buildPuppet();
-          setupMouse();
+          setupPointerControls();
           loop();
         }
       };
@@ -729,7 +790,7 @@
         if (loadedCount === totalImages) {
           createWalls();
           buildPuppet();
-          setupMouse();
+          setupPointerControls();
           loop();
         }
       };
