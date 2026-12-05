@@ -192,10 +192,10 @@
       lLegL:       ASSET_PATH + 'outfit1_lower_leg_L.png'
     };
 
-    // Taglia solo lo stinco in eccesso sotto il ginocchio (niente taglio dritto in alto)
+    // Rimuove lo stinco ridondante in basso E la linguetta laterale di cartone in alto ai fianchi
     const CROP_CONFIG = {
-      uLegR: { top: 0, bottom: 0.72 },
-      uLegL: { top: 0, bottom: 0.72 }
+      uLegR: { bottom: 0.72, trimHipTab: 'left' },
+      uLegL: { bottom: 0.72, trimHipTab: 'right' }
     };
 
     const GRAB_PRIORITY = {
@@ -232,7 +232,7 @@
     }
     resizeCanvas();
 
-    function trimImage(img, crop = { top: 0, bottom: 1 }) {
+    function trimImage(img, crop = {}) {
       try {
         const w = img.naturalWidth;
         const h = img.naturalHeight;
@@ -245,12 +245,14 @@
         octx.drawImage(img, 0, 0);
 
         const data = octx.getImageData(0, 0, w, h).data;
-        let minY = h, maxY = 0;
+        let minX = w, minY = h, maxX = 0, maxY = 0;
         let found = false;
 
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
             if (data[(y * w + x) * 4 + 3] > 15) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
               if (y < minY) minY = y;
               if (y > maxY) maxY = y;
               found = true;
@@ -260,28 +262,59 @@
 
         if (!found) return { img, aspect: w / h };
 
+        const fullW = maxX - minX + 1;
         const fullH = maxY - minY + 1;
-        const yStart = minY + Math.round(fullH * (crop.top || 0));
-        const yEnd = minY + Math.max(1, Math.round(fullH * (crop.bottom || 1))) - 1;
+        const cutH = Math.max(1, Math.round(fullH * (crop.bottom || 1)));
 
-        let minX = w, maxX = 0;
-        for (let y = yStart; y <= yEnd; y++) {
-          for (let x = 0; x < w; x++) {
-            if (data[(y * w + x) * 4 + 3] > 15) {
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
+        const work = document.createElement('canvas');
+        work.width = fullW;
+        work.height = cutH;
+        const wctx = work.getContext('2d');
+        wctx.drawImage(off, minX, minY, fullW, cutH, 0, 0, fullW, cutH);
+
+        // Rimuove in modo curvo la linguetta di cartone sporgente sul lato esterno dell'anca
+        if (crop.trimHipTab) {
+          wctx.save();
+          wctx.globalCompositeOperation = 'destination-out';
+          wctx.beginPath();
+          if (crop.trimHipTab === 'left') {
+            wctx.moveTo(0, 0);
+            wctx.lineTo(fullW * 0.25, 0);
+            wctx.quadraticCurveTo(fullW * 0.23, cutH * 0.22, fullW * 0.08, cutH * 0.34);
+            wctx.lineTo(0, cutH * 0.34);
+          } else {
+            wctx.moveTo(fullW, 0);
+            wctx.lineTo(fullW * 0.75, 0);
+            wctx.quadraticCurveTo(fullW * 0.77, cutH * 0.22, fullW * 0.92, cutH * 0.34);
+            wctx.lineTo(fullW, cutH * 0.34);
+          }
+          wctx.closePath();
+          wctx.fill();
+          wctx.restore();
+
+          // Ricalcola i bordi puliti dopo aver eliminato la linguetta
+          const d2 = wctx.getImageData(0, 0, fullW, cutH).data;
+          let bx1 = fullW, bx2 = 0, by1 = cutH, by2 = 0;
+          for (let y = 0; y < cutH; y++) {
+            for (let x = 0; x < fullW; x++) {
+              if (d2[(y * fullW + x) * 4 + 3] > 15) {
+                if (x < bx1) bx1 = x;
+                if (x > bx2) bx2 = x;
+                if (y < by1) by1 = y;
+                if (y > by2) by2 = y;
+              }
             }
           }
+          const cw = Math.max(1, bx2 - bx1 + 1);
+          const ch = Math.max(1, by2 - by1 + 1);
+          const finalCanvas = document.createElement('canvas');
+          finalCanvas.width = cw;
+          finalCanvas.height = ch;
+          finalCanvas.getContext('2d').drawImage(work, bx1, by1, cw, ch, 0, 0, cw, ch);
+          return { img: finalCanvas, aspect: cw / ch };
         }
 
-        const cw = Math.max(1, maxX - minX + 1);
-        const ch = Math.max(1, yEnd - yStart + 1);
-        const cropped = document.createElement('canvas');
-        cropped.width = cw;
-        cropped.height = ch;
-        cropped.getContext('2d').drawImage(off, minX, yStart, cw, ch, 0, 0, cw, ch);
-
-        return { img: cropped, aspect: cw / ch };
+        return { img: work, aspect: fullW / cutH };
       } catch (e) {
         const aspect = (img.naturalWidth && img.naturalHeight)
           ? img.naturalWidth / img.naturalHeight
@@ -370,32 +403,32 @@
         restitution: 0.2
       };
 
-      // Proporzioni bilanciate e slanciate
-      const torsoSize = sizeFromHeight('torso', 190 * s);
+      const torsoSize = sizeFromHeight('torso', 188 * s);
       const headSize  = sizeFromHeight('head_idle', 86 * s);
       const uArmRSize = sizeFromHeight('uArmR', 102 * s);
       const lArmRSize = sizeFromHeight('lArmR', 120 * s);
       const uArmLSize = sizeFromHeight('uArmL', 102 * s);
       const lArmLSize = sizeFromHeight('lArmL', 120 * s);
-      const uLegRSize = sizeFromHeight('uLegR', 150 * s);
+      const uLegRSize = sizeFromHeight('uLegR', 152 * s);
       const lLegRSize = sizeFromHeight('lLegR', 172 * s);
-      const uLegLSize = sizeFromHeight('uLegL', 150 * s);
+      const uLegLSize = sizeFromHeight('uLegL', 152 * s);
       const lLegLSize = sizeFromHeight('lLegL', 172 * s);
 
       neckDist = torsoSize.drawH * 0.44 + headSize.drawH * 0.39;
 
-      const shoulderX = torsoSize.drawW * 0.38;
-      const shoulderY = -torsoSize.drawH * 0.14;
+      // Spalle ben rientrate dietro la maglietta
+      const shoulderX = torsoSize.drawW * 0.36;
+      const shoulderY = -torsoSize.drawH * 0.13;
 
-      // Gomito centrato sull'asse tra braccio e avambraccio
+      // Gomiti riallineati esattamente sull'asse braccio-avambraccio
       const uArmElbowX = 0;
-      const uArmElbowY = uArmRSize.drawH * 0.36;
-      const lArmElbowX = -lArmRSize.drawW * 0.06;
-      const lArmElbowY = -lArmRSize.drawH * 0.36;
+      const uArmElbowY = uArmRSize.drawH * 0.39;
+      const lArmElbowX = -lArmRSize.drawW * 0.19;
+      const lArmElbowY = -lArmRSize.drawH * 0.38;
 
-      // Anche più raccolte così le cosce escono pulite da sotto lo slip rosso
-      const hipX = torsoSize.drawW * 0.17;
-      const hipY = torsoSize.drawH * 0.42;
+      // Anche posizionate sotto le aperture dello slip rosso
+      const hipX = torsoSize.drawW * 0.19;
+      const hipY = torsoSize.drawH * 0.41;
 
       const uLegKneeY = uLegRSize.drawH * 0.34;
       const lLegKneeY = -lLegRSize.drawH * 0.36;
@@ -429,7 +462,7 @@
         {
           ...common,
           angle: openArmAngle,
-          renderMeta: { key: 'uArmR', ...uArmRSize, physW: uArmPhysW, physH: uArmRSize.drawH * 0.85, z: 3 }
+          renderMeta: { key: 'uArmR', ...uArmRSize, physW: uArmPhysW, physH: uArmRSize.drawH * 0.85, z: 2 }
         }
       );
 
@@ -442,7 +475,7 @@
         {
           ...common,
           angle: openArmAngle,
-          renderMeta: { key: 'lArmR', ...lArmRSize, physW: lArmPhysW, physH: lArmRSize.drawH * 0.85, z: 2 }
+          renderMeta: { key: 'lArmR', ...lArmRSize, physW: lArmPhysW, physH: lArmRSize.drawH * 0.85, z: 3 }
         }
       );
 
@@ -455,7 +488,7 @@
         {
           ...common,
           angle: -openArmAngle,
-          renderMeta: { key: 'uArmL', ...uArmLSize, physW: uArmPhysW, physH: uArmLSize.drawH * 0.85, z: 3 }
+          renderMeta: { key: 'uArmL', ...uArmLSize, physW: uArmPhysW, physH: uArmLSize.drawH * 0.85, z: 2 }
         }
       );
 
@@ -468,7 +501,7 @@
         {
           ...common,
           angle: -openArmAngle,
-          renderMeta: { key: 'lArmL', ...lArmLSize, physW: lArmPhysW, physH: lArmLSize.drawH * 0.85, z: 2 }
+          renderMeta: { key: 'lArmL', ...lArmLSize, physW: lArmPhysW, physH: lArmLSize.drawH * 0.85, z: 3 }
         }
       );
 
@@ -552,7 +585,7 @@
         })
       ];
 
-      puppetParts = [uLegR, uLegL, lLegR, lLegL, lArmR, lArmL, uArmR, uArmL, torso, head];
+      puppetParts = [uLegR, uLegL, lLegR, lLegL, uArmR, uArmL, lArmR, lArmL, torso, head];
       puppetParts.sort((a, b) => a.renderMeta.z - b.renderMeta.z);
       partsByKey = { torso, head, uArmR, lArmR, uArmL, lArmL, uLegR, lLegR, uLegL, lLegL };
 
