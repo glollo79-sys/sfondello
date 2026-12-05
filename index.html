@@ -219,6 +219,11 @@
     let puppetComposite = null;
     let mouseConstraint = null;
 
+    let homeX = width / 2;
+    let homeY = height * 0.45;
+    let puppetScale = 1;
+    let neckDist = 120;
+
     let faceMode = 'auto';
     let currentFace = 'head_idle';
     let gravityOn = true;
@@ -230,6 +235,9 @@
     let micStream = null;
     let freqData = null;
     let avgBass = 0;
+    let smoothEnergy = 0;
+    let beatPulse = 0;
+    let beatCount = 0;
     let lastBeatTime = 0;
     let beatDir = 1;
     let danceFaceUntil = 0;
@@ -260,6 +268,10 @@
       const bottomY = height - 96;
       const cy = bottomY - 345 * s;
 
+      puppetScale = s;
+      homeX = cx;
+      homeY = cy;
+
       const group = Body.nextGroup(true);
       const common = {
         collisionFilter: { group },
@@ -277,6 +289,8 @@
       const lLegRSize = sizeFromHeight('lLegR', 165 * s);
       const uLegLSize = sizeFromHeight('uLegL', 156 * s);
       const lLegLSize = sizeFromHeight('lLegL', 165 * s);
+
+      neckDist = torsoSize.drawH * 0.44 + headSize.drawH * 0.39;
 
       const shoulderX = torsoSize.drawW * 0.40;
       const shoulderY = -torsoSize.drawH * 0.16;
@@ -304,7 +318,7 @@
 
       const head = Bodies.circle(
         cx,
-        cy - torsoSize.drawH * 0.44 - headSize.drawH * 0.39,
+        cy - neckDist,
         headSize.drawW * 0.42,
         { ...common, renderMeta: { key: 'head', ...headSize, z: 5 } }
       );
@@ -438,7 +452,22 @@
       World.add(engine.world, mouseConstraint);
     }
 
-    // Attiva / disattiva microfono per la modalità Ballo
+    // Molla elastica morbida verso un punto target (proporzionale alla massa)
+    function pullTo(body, tx, ty, stiffness, damping) {
+      const m = body.mass;
+      const fx = (tx - body.position.x) * stiffness * m - body.velocity.x * damping * m;
+      const fy = (ty - body.position.y) * stiffness * m - body.velocity.y * damping * m;
+      Body.applyForce(body, body.position, { x: fx, y: fy });
+    }
+
+    // Stabilizzatore angolare elastico (tiene testa e busto dritti)
+    function stabilizeAngle(body, targetAngle, k, d) {
+      let diff = targetAngle - body.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      Body.setAngularVelocity(body, body.angularVelocity * (1 - d) + diff * k);
+    }
+
     async function toggleDanceMode() {
       const btn = document.getElementById('btn-dance');
 
@@ -479,6 +508,8 @@
 
         freqData = new Uint8Array(analyser.frequencyBinCount);
         avgBass = 0;
+        smoothEnergy = 0;
+        beatPulse = 0;
         danceMode = true;
         btn.classList.add('dance-on');
         btn.textContent = '🎵 ON';
@@ -492,7 +523,6 @@
 
       analyser.getByteFrequencyData(freqData);
 
-      // Media bassi (ritmo/cassa) e medi (voce/melodia)
       let bassSum = 0;
       for (let i = 0; i < 6; i++) bassSum += freqData[i];
       const bass = bassSum / 6;
@@ -501,50 +531,102 @@
       for (let i = 6; i < 28; i++) midSum += freqData[i];
       const mid = midSum / 22;
 
-      avgBass = avgBass * 0.9 + bass * 0.1;
+      avgBass = avgBass * 0.90 + bass * 0.10;
+      const rawEnergy = Math.min(1, Math.max(0, (bass * 0.6 + mid * 0.4 - 22) / 115));
+      smoothEnergy = smoothEnergy * 0.84 + rawEnergy * 0.16;
+      beatPulse *= 0.86;
+
       const now = performance.now();
 
-      // Picco sui bassi -> salto a tempo e cambio direzione
-      if (bass > Math.max(55, avgBass * 1.28) && now - lastBeatTime > 180) {
+      // Rilevamento beat sui bassi
+      if (bass > Math.max(46, avgBass * 1.22) && now - lastBeatTime > 200) {
         lastBeatTime = now;
         beatDir *= -1;
-        const power = Math.min((bass - 40) / 140, 1.3);
+        beatCount++;
+        beatPulse = Math.min(1.15, Math.max(0.45, (bass - 32) / 105));
 
-        Body.applyForce(partsByKey.torso, partsByKey.torso.position, {
-          x: beatDir * 0.045 * power,
-          y: -0.14 * power
-        });
-        Body.applyForce(partsByKey.head, partsByKey.head.position, {
-          x: -beatDir * 0.025 * power,
-          y: -0.05 * power
-        });
-        Body.applyForce(partsByKey.lArmR, partsByKey.lArmR.position, {
-          x: -0.03 * power,
-          y: -0.08 * power
-        });
-        Body.applyForce(partsByKey.lArmL, partsByKey.lArmL.position, {
-          x: 0.03 * power,
-          y: -0.08 * power
-        });
-
-        if (bass > 110) {
-          danceFaceUntil = now + 350;
+        if (bass > 105) {
+          danceFaceUntil = now + 380;
         }
       }
 
-      // Ritmo continuo sui medi -> braccia che si muovono con la melodia
-      if (mid > 38) {
-        const groove = (mid - 35) / 180;
-        const wave = Math.sin(now * 0.015);
-        Body.applyForce(partsByKey.lArmR, partsByKey.lArmR.position, {
-          x: wave * 0.014 * groove,
-          y: -0.022 * groove
-        });
-        Body.applyForce(partsByKey.lArmL, partsByKey.lArmL.position, {
-          x: -wave * 0.014 * groove,
-          y: -0.022 * groove
-        });
+      // Se l'utente lo sta trascinando col dito, lascia il controllo libero
+      if (mouseConstraint && mouseConstraint.body) return;
+
+      const { torso, head, lArmR, lArmL, lLegR, lLegL } = partsByKey;
+      const s = puppetScale;
+
+      // Compensa gran parte della gravità così resta sempre in piedi e molleggiato
+      if (gravityOn) {
+        for (const part of puppetParts) {
+          Body.applyForce(part, part.position, {
+            x: 0,
+            y: -part.mass * engine.gravity.y * 0.001 * 0.78
+          });
+        }
       }
+
+      // 1. Busto: resta al centro, ondeggia e salta a tempo
+      const swayX = Math.sin(now * 0.0045) * 32 * s * (0.2 + smoothEnergy);
+      const bounceY = -Math.sin(Math.min(beatPulse, 1) * Math.PI) * 34 * s
+                      + Math.sin(now * 0.009) * 8 * s * smoothEnergy;
+      pullTo(torso, homeX + swayX, homeY + bounceY, 0.000024, 0.00020);
+
+      const torsoTilt = beatDir * 0.11 * beatPulse + Math.sin(now * 0.0045) * 0.07 * smoothEnergy;
+      stabilizeAngle(torso, torsoTilt, 0.15, 0.28);
+
+      // 2. Testa: sempre dritta sopra le spalle con head-bobbing a ritmo
+      const headTx = torso.position.x + Math.sin(torso.angle) * neckDist;
+      const headTy = torso.position.y - Math.cos(torso.angle) * neckDist;
+      pullTo(head, headTx, headTy, 0.000040, 0.00024);
+
+      const headTilt = beatDir * 0.16 * beatPulse + Math.sin(now * 0.0085) * 0.12 * smoothEnergy;
+      stabilizeAngle(head, headTilt, 0.24, 0.32);
+
+      // 3. Braccia: coreografia a 3 mosse che ruota ogni 4 beat
+      const move = Math.floor(beatCount / 4) % 3;
+      const armEnergy = Math.min(1, smoothEnergy * 1.15 + beatPulse * 0.5);
+      const wave = Math.sin(now * 0.011);
+
+      let handRX = torso.position.x - 95 * s;
+      let handRY = torso.position.y + 45 * s;
+      let handLX = torso.position.x + 95 * s;
+      let handLY = torso.position.y + 45 * s;
+
+      if (armEnergy > 0.12) {
+        if (move === 0) {
+          // Mossa 1: braccia alternate su e giù a tempo
+          const liftR = beatDir > 0 ? 1 : 0.15;
+          const liftL = beatDir < 0 ? 1 : 0.15;
+          handRX = torso.position.x - (105 + 30 * liftR * armEnergy) * s;
+          handRY = torso.position.y + (45 - 175 * liftR * armEnergy) * s;
+          handLX = torso.position.x + (105 + 30 * liftL * armEnergy) * s;
+          handLY = torso.position.y + (45 - 175 * liftL * armEnergy) * s;
+        } else if (move === 1) {
+          // Mossa 2: mani in alto che pompano sul ritmo
+          const pump = 135 * armEnergy + 45 * beatPulse;
+          handRX = torso.position.x - (115 + wave * 24 * armEnergy) * s;
+          handRY = torso.position.y + (30 - pump) * s;
+          handLX = torso.position.x + (115 - wave * 24 * armEnergy) * s;
+          handLY = torso.position.y + (30 - pump) * s;
+        } else {
+          // Mossa 3: ondeggiamento laterale disco
+          const shift = wave * 75 * armEnergy;
+          handRX = torso.position.x - 95 * s + shift;
+          handRY = torso.position.y - (55 * armEnergy + 35 * beatPulse) * s;
+          handLX = torso.position.x + 95 * s + shift;
+          handLY = torso.position.y - (55 * armEnergy + 35 * beatPulse) * s;
+        }
+      }
+
+      pullTo(lArmR, handRX, handRY, 0.000018, 0.00015);
+      pullTo(lArmL, handLX, handLY, 0.000018, 0.00015);
+
+      // 4. Gambe: passo ritmico alternato sotto il busto
+      const stepR = beatDir > 0 ? beatPulse * 38 * s : 0;
+      const stepL = beatDir < 0 ? beatPulse * 38 * s : 0;
+      pullTo(lLegR, torso.position.x - 42 * s, torso.position.y + 265 * s - stepR, 0.000014, 0.00015);
+      pullTo(lLegL, torso.position.x + 42 * s, torso.position.y + 265 * s - stepL, 0.000014, 0.00015);
     }
 
     function updateFaceExpression() {
@@ -553,12 +635,12 @@
         return;
       }
       const head = partsByKey.head;
-      const isDragging = !!mouseConstraint.body;
+      const isDragging = !!(mouseConstraint && mouseConstraint.body);
       const speed = head ? Math.hypot(head.velocity.x, head.velocity.y) : 0;
 
       if (performance.now() < danceFaceUntil) {
         currentFace = 'head_tongue';
-      } else if (isDragging || speed > 5.5) {
+      } else if (isDragging || (!danceMode && speed > 5.5)) {
         currentFace = 'head_panic';
       } else {
         currentFace = 'head_idle';
