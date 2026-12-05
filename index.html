@@ -52,14 +52,17 @@
 
     .controls {
       position: fixed;
-      bottom: max(18px, env(safe-area-inset-bottom));
+      bottom: max(16px, env(safe-area-inset-bottom));
       left: 50%;
       transform: translateX(-50%);
       display: flex;
-      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: 96vw;
+      gap: 6px;
       padding: 8px;
       border-radius: 20px;
-      background: rgba(20, 23, 29, 0.72);
+      background: rgba(20, 23, 29, 0.78);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -74,10 +77,10 @@
       color: #fff;
       font-size: 13px;
       font-weight: 600;
-      padding: 10px 13px;
+      padding: 9px 11px;
       border-radius: 13px;
       cursor: pointer;
-      transition: transform 0.1s ease, background 0.15s ease;
+      transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.15s ease;
       white-space: nowrap;
     }
 
@@ -90,6 +93,12 @@
       border-color: #ff7b5c;
       color: #fff;
     }
+
+    .btn.dance-on {
+      background: #1db954;
+      border-color: #3be477;
+      box-shadow: 0 0 14px rgba(29, 185, 84, 0.55);
+    }
   </style>
 </head>
 <body>
@@ -101,6 +110,7 @@
     <button class="btn" id="btn-idle">😐</button>
     <button class="btn" id="btn-panic">😱</button>
     <button class="btn" id="btn-tongue">😜</button>
+    <button class="btn" id="btn-dance">🎵 Ballo</button>
     <button class="btn" id="btn-gravity">Gravità: ON</button>
     <button class="btn" id="btn-reset">Reset</button>
   </div>
@@ -128,7 +138,6 @@
       lLegL:       ASSET_PATH + 'outfit1_lower_leg_L.png'
     };
 
-    // Taglia la parte di stinco ridondante in fondo ai PNG delle cosce
     const CROP_BOTTOM = {
       uLegR: 0.72,
       uLegL: 0.72
@@ -206,6 +215,7 @@
 
     let walls = [];
     let puppetParts = [];
+    let partsByKey = {};
     let puppetComposite = null;
     let mouseConstraint = null;
 
@@ -213,10 +223,21 @@
     let currentFace = 'head_idle';
     let gravityOn = true;
 
+    // Stato Audio / Modalità Ballo
+    let danceMode = false;
+    let audioCtx = null;
+    let analyser = null;
+    let micStream = null;
+    let freqData = null;
+    let avgBass = 0;
+    let lastBeatTime = 0;
+    let beatDir = 1;
+    let danceFaceUntil = 0;
+
     function createWalls() {
       if (walls.length) World.remove(engine.world, walls);
       const t = 80;
-      const bottomOffset = 82;
+      const bottomOffset = 92;
       walls = [
         Bodies.rectangle(width / 2, -t / 2, width + 200, t, { isStatic: true }),
         Bodies.rectangle(width / 2, height - bottomOffset + t / 2, width + 200, t, { isStatic: true }),
@@ -234,9 +255,10 @@
     function buildPuppet() {
       if (puppetComposite) World.remove(engine.world, puppetComposite);
 
-      const s = Math.min(width / 440, (height - 150) / 620, 1.25);
+      const s = Math.min(width / 360, (height - 140) / 565, 1.65);
       const cx = width / 2;
-      const cy = height * 0.40;
+      const bottomY = height - 96;
+      const cy = bottomY - 345 * s;
 
       const group = Body.nextGroup(true);
       const common = {
@@ -245,35 +267,31 @@
         restitution: 0.2
       };
 
-      // Dimensioni 1:1 con cosce già rifilate al ginocchio
       const torsoSize = sizeFromHeight('torso', 210 * s);
       const headSize  = sizeFromHeight('head_idle', 96 * s);
-      const uArmRSize = sizeFromHeight('uArmR', 108 * s);
-      const lArmRSize = sizeFromHeight('lArmR', 118 * s);
-      const uArmLSize = sizeFromHeight('uArmL', 108 * s);
-      const lArmLSize = sizeFromHeight('lArmL', 118 * s);
+      const uArmRSize = sizeFromHeight('uArmR', 106 * s);
+      const lArmRSize = sizeFromHeight('lArmR', 124 * s);
+      const uArmLSize = sizeFromHeight('uArmL', 106 * s);
+      const lArmLSize = sizeFromHeight('lArmL', 124 * s);
       const uLegRSize = sizeFromHeight('uLegR', 156 * s);
       const lLegRSize = sizeFromHeight('lLegR', 165 * s);
       const uLegLSize = sizeFromHeight('uLegL', 156 * s);
       const lLegLSize = sizeFromHeight('lLegL', 165 * s);
 
-      // Punti di ancoraggio
-      const shoulderX = torsoSize.drawW * 0.42;
-      const shoulderY = -torsoSize.drawH * 0.21;
+      const shoulderX = torsoSize.drawW * 0.40;
+      const shoulderY = -torsoSize.drawH * 0.16;
 
-      const uArmElbowX = uArmRSize.drawW * 0.04;
-      const uArmElbowY = uArmRSize.drawH * 0.36;
-      const lArmElbowX = -lArmRSize.drawW * 0.08;
-      const lArmElbowY = -lArmRSize.drawH * 0.34;
+      const uArmElbowX = 0;
+      const uArmElbowY = uArmRSize.drawH * 0.37;
+      const lArmElbowX = -lArmRSize.drawW * 0.18;
+      const lArmElbowY = -lArmRSize.drawH * 0.35;
 
       const hipX = torsoSize.drawW * 0.22;
       const hipY = torsoSize.drawH * 0.40;
 
-      // Ginocchio esattamente sulla rotula di entrambi i pezzi
       const uLegKneeY = uLegRSize.drawH * 0.34;
       const lLegKneeY = -lLegRSize.drawH * 0.36;
 
-      // Hitbox fisiche simmetriche
       const uArmPhysW = 36 * s;
       const lArmPhysW = 32 * s;
       const uLegPhysW = 54 * s;
@@ -354,13 +372,11 @@
       const jointOpt = { stiffness: 0.9, damping: 0.15, length: 0 };
 
       const joints = [
-        // Collo
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: 0, y: -torsoSize.drawH * 0.44 },
           bodyB: head,  pointB: { x: 0, y: headSize.drawH * 0.39 }
         }),
-        // Spalle
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: -shoulderX, y: shoulderY },
@@ -371,7 +387,6 @@
           bodyA: torso, pointA: { x: shoulderX, y: shoulderY },
           bodyB: uArmL, pointB: { x: 0, y: -uArmLSize.drawH * 0.34 }
         }),
-        // Gomiti
         Constraint.create({
           ...jointOpt,
           bodyA: uArmR, pointA: { x: uArmElbowX, y: uArmElbowY },
@@ -382,7 +397,6 @@
           bodyA: uArmL, pointA: { x: -uArmElbowX, y: uArmElbowY },
           bodyB: lArmL, pointB: { x: -lArmElbowX, y: lArmElbowY }
         }),
-        // Anche
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: -hipX, y: hipY },
@@ -393,7 +407,6 @@
           bodyA: torso, pointA: { x: hipX, y: hipY },
           bodyB: uLegL, pointB: { x: 0, y: -uLegLSize.drawH * 0.36 }
         }),
-        // Ginocchia
         Constraint.create({
           ...jointOpt,
           bodyA: uLegR, pointA: { x: 0, y: uLegKneeY },
@@ -408,6 +421,7 @@
 
       puppetParts = [uLegR, uLegL, lLegR, lLegL, lArmR, lArmL, uArmR, uArmL, torso, head];
       puppetParts.sort((a, b) => a.renderMeta.z - b.renderMeta.z);
+      partsByKey = { torso, head, uArmR, lArmR, uArmL, lArmL, uLegR, lLegR, uLegL, lLegL };
 
       puppetComposite = Composite.create();
       Composite.add(puppetComposite, [...puppetParts, ...joints]);
@@ -424,16 +438,127 @@
       World.add(engine.world, mouseConstraint);
     }
 
+    // Attiva / disattiva microfono per la modalità Ballo
+    async function toggleDanceMode() {
+      const btn = document.getElementById('btn-dance');
+
+      if (danceMode) {
+        danceMode = false;
+        btn.classList.remove('dance-on');
+        btn.textContent = '🎵 Ballo';
+        if (micStream) {
+          micStream.getTracks().forEach(t => t.stop());
+          micStream = null;
+        }
+        if (audioCtx) {
+          audioCtx.close();
+          audioCtx = null;
+        }
+        analyser = null;
+        return;
+      }
+
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+          });
+        } catch {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+
+        const source = audioCtx.createMediaStreamSource(micStream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.65;
+        source.connect(analyser);
+
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+        avgBass = 0;
+        danceMode = true;
+        btn.classList.add('dance-on');
+        btn.textContent = '🎵 ON';
+      } catch (err) {
+        alert('Per far ballare Sfondello serve il permesso del microfono.');
+      }
+    }
+
+    function applyAudioDance() {
+      if (!danceMode || !analyser || !partsByKey.torso) return;
+
+      analyser.getByteFrequencyData(freqData);
+
+      // Media bassi (ritmo/cassa) e medi (voce/melodia)
+      let bassSum = 0;
+      for (let i = 0; i < 6; i++) bassSum += freqData[i];
+      const bass = bassSum / 6;
+
+      let midSum = 0;
+      for (let i = 6; i < 28; i++) midSum += freqData[i];
+      const mid = midSum / 22;
+
+      avgBass = avgBass * 0.9 + bass * 0.1;
+      const now = performance.now();
+
+      // Picco sui bassi -> salto a tempo e cambio direzione
+      if (bass > Math.max(55, avgBass * 1.28) && now - lastBeatTime > 180) {
+        lastBeatTime = now;
+        beatDir *= -1;
+        const power = Math.min((bass - 40) / 140, 1.3);
+
+        Body.applyForce(partsByKey.torso, partsByKey.torso.position, {
+          x: beatDir * 0.045 * power,
+          y: -0.14 * power
+        });
+        Body.applyForce(partsByKey.head, partsByKey.head.position, {
+          x: -beatDir * 0.025 * power,
+          y: -0.05 * power
+        });
+        Body.applyForce(partsByKey.lArmR, partsByKey.lArmR.position, {
+          x: -0.03 * power,
+          y: -0.08 * power
+        });
+        Body.applyForce(partsByKey.lArmL, partsByKey.lArmL.position, {
+          x: 0.03 * power,
+          y: -0.08 * power
+        });
+
+        if (bass > 110) {
+          danceFaceUntil = now + 350;
+        }
+      }
+
+      // Ritmo continuo sui medi -> braccia che si muovono con la melodia
+      if (mid > 38) {
+        const groove = (mid - 35) / 180;
+        const wave = Math.sin(now * 0.015);
+        Body.applyForce(partsByKey.lArmR, partsByKey.lArmR.position, {
+          x: wave * 0.014 * groove,
+          y: -0.022 * groove
+        });
+        Body.applyForce(partsByKey.lArmL, partsByKey.lArmL.position, {
+          x: -wave * 0.014 * groove,
+          y: -0.022 * groove
+        });
+      }
+    }
+
     function updateFaceExpression() {
       if (faceMode !== 'auto') {
         currentFace = 'head_' + faceMode;
         return;
       }
-      const head = puppetParts.find(p => p.renderMeta.key === 'head');
+      const head = partsByKey.head;
       const isDragging = !!mouseConstraint.body;
       const speed = head ? Math.hypot(head.velocity.x, head.velocity.y) : 0;
 
-      if (isDragging || speed > 5.5) {
+      if (performance.now() < danceFaceUntil) {
+        currentFace = 'head_tongue';
+      } else if (isDragging || speed > 5.5) {
         currentFace = 'head_panic';
       } else {
         currentFace = 'head_idle';
@@ -461,6 +586,7 @@
     }
 
     function loop() {
+      applyAudioDance();
       Engine.update(engine, 1000 / 60);
       updateFaceExpression();
       draw();
@@ -484,6 +610,8 @@
     Object.entries(faceBtns).forEach(([mode, el]) => {
       el.addEventListener('click', () => setFaceMode(mode));
     });
+
+    document.getElementById('btn-dance').addEventListener('click', toggleDanceMode);
 
     const btnGravity = document.getElementById('btn-gravity');
     btnGravity.addEventListener('click', () => {
