@@ -192,9 +192,10 @@
       lLegL:       ASSET_PATH + 'outfit1_lower_leg_L.png'
     };
 
-    const CROP_BOTTOM = {
-      uLegR: 0.72,
-      uLegL: 0.72
+    // Taglia sia la linguetta superiore sporgente ai fianchi sia lo stinco in eccesso sotto il ginocchio
+    const CROP_CONFIG = {
+      uLegR: { top: 0.16, bottom: 0.74 },
+      uLegL: { top: 0.16, bottom: 0.74 }
     };
 
     const GRAB_PRIORITY = {
@@ -231,7 +232,7 @@
     }
     resizeCanvas();
 
-    function trimImage(img, keepHeightRatio = 1) {
+    function trimImage(img, crop = { top: 0, bottom: 1 }) {
       try {
         const w = img.naturalWidth;
         const h = img.naturalHeight;
@@ -244,15 +245,12 @@
         octx.drawImage(img, 0, 0);
 
         const data = octx.getImageData(0, 0, w, h).data;
-        let minX = w, minY = h, maxX = 0, maxY = 0;
+        let minY = h, maxY = 0;
         let found = false;
 
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
-            const alpha = data[(y * w + x) * 4 + 3];
-            if (alpha > 15) {
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
+            if (data[(y * w + x) * 4 + 3] > 15) {
               if (y < minY) minY = y;
               if (y > maxY) maxY = y;
               found = true;
@@ -262,12 +260,27 @@
 
         if (!found) return { img, aspect: w / h };
 
-        const cw = maxX - minX + 1;
-        const ch = Math.max(1, Math.round((maxY - minY + 1) * keepHeightRatio));
+        // Applica eventuale ritaglio verticale e poi ricalcola i bordi orizzontali puliti
+        const fullH = maxY - minY + 1;
+        const yStart = minY + Math.round(fullH * (crop.top || 0));
+        const yEnd = minY + Math.max(1, Math.round(fullH * (crop.bottom || 1))) - 1;
+
+        let minX = w, maxX = 0;
+        for (let y = yStart; y <= yEnd; y++) {
+          for (let x = 0; x < w; x++) {
+            if (data[(y * w + x) * 4 + 3] > 15) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+            }
+          }
+        }
+
+        const cw = Math.max(1, maxX - minX + 1);
+        const ch = Math.max(1, yEnd - yStart + 1);
         const cropped = document.createElement('canvas');
         cropped.width = cw;
         cropped.height = ch;
-        cropped.getContext('2d').drawImage(off, minX, minY, cw, ch, 0, 0, cw, ch);
+        cropped.getContext('2d').drawImage(off, minX, yStart, cw, ch, 0, 0, cw, ch);
 
         return { img: cropped, aspect: cw / ch };
       } catch (e) {
@@ -293,7 +306,7 @@
     let homeX = width / 2;
     let homeY = height * 0.44;
     let puppetScale = 1;
-    let neckDist = 120;
+    let neckDist = 115;
 
     let faceMode = 'auto';
     let currentFace = 'head_idle';
@@ -342,10 +355,11 @@
       releaseDrag();
       if (puppetComposite) World.remove(engine.world, puppetComposite);
 
-      const s = Math.min(width / 380, (height - 80) / 575, 1.65);
+      // Scala calibrata sulle nuove proporzioni più slanciate
+      const s = Math.min(width / 410, (height - 80) / 560, 1.55);
       const cx = width / 2;
-      const bottomY = height - 28;
-      const cy = bottomY - 355 * s;
+      const bottomY = height - 26;
+      const cy = bottomY - 352 * s;
 
       puppetScale = s;
       homeX = cx;
@@ -358,37 +372,39 @@
         restitution: 0.2
       };
 
-      const torsoSize = sizeFromHeight('torso', 210 * s);
-      const headSize  = sizeFromHeight('head_idle', 96 * s);
-      const uArmRSize = sizeFromHeight('uArmR', 106 * s);
-      const lArmRSize = sizeFromHeight('lArmR', 124 * s);
-      const uArmLSize = sizeFromHeight('uArmL', 106 * s);
-      const lArmLSize = sizeFromHeight('lArmL', 124 * s);
-      const uLegRSize = sizeFromHeight('uLegR', 156 * s);
-      const lLegRSize = sizeFromHeight('lLegR', 165 * s);
-      const uLegLSize = sizeFromHeight('uLegL', 156 * s);
-      const lLegLSize = sizeFromHeight('lLegL', 165 * s);
+      // Proporzioni più slanciate: busto e testa leggermente più contenuti, gambe e braccia più lunghe
+      const torsoSize = sizeFromHeight('torso', 188 * s);
+      const headSize  = sizeFromHeight('head_idle', 86 * s);
+      const uArmRSize = sizeFromHeight('uArmR', 112 * s);
+      const lArmRSize = sizeFromHeight('lArmR', 130 * s);
+      const uArmLSize = sizeFromHeight('uArmL', 112 * s);
+      const lArmLSize = sizeFromHeight('lArmL', 130 * s);
+      const uLegRSize = sizeFromHeight('uLegR', 152 * s);
+      const lLegRSize = sizeFromHeight('lLegR', 182 * s);
+      const uLegLSize = sizeFromHeight('uLegL', 152 * s);
+      const lLegLSize = sizeFromHeight('lLegL', 182 * s);
 
       neckDist = torsoSize.drawH * 0.44 + headSize.drawH * 0.39;
 
-      const shoulderX = torsoSize.drawW * 0.40;
+      const shoulderX = torsoSize.drawW * 0.39;
       const shoulderY = -torsoSize.drawH * 0.16;
 
+      // Gomito centrato sull'asse dell'osso (segno positivo per compensare la sporgenza del pollice)
       const uArmElbowX = 0;
-      const uArmElbowY = uArmRSize.drawH * 0.37;
-      const lArmElbowX = -lArmRSize.drawW * 0.18;
-      const lArmElbowY = -lArmRSize.drawH * 0.35;
+      const uArmElbowY = uArmRSize.drawH * 0.34;
+      const lArmElbowX = lArmRSize.drawW * 0.08;
+      const lArmElbowY = -lArmRSize.drawH * 0.38;
 
-      const hipX = torsoSize.drawW * 0.22;
-      const hipY = torsoSize.drawH * 0.40;
+      const hipX = torsoSize.drawW * 0.20;
+      const hipY = torsoSize.drawH * 0.39;
 
-      const uLegKneeY = uLegRSize.drawH * 0.34;
-      const lLegKneeY = -lLegRSize.drawH * 0.36;
+      const uLegKneeY = uLegRSize.drawH * 0.35;
+      const lLegKneeY = -lLegRSize.drawH * 0.37;
 
-      const uArmPhysW = 40 * s;
-      const lArmPhysW = 38 * s;
-      const uLegPhysW = 54 * s;
-      const lLegPhysW = 44 * s;
+      const uArmPhysW = 38 * s;
+      const lArmPhysW = 36 * s;
+      const uLegPhysW = 50 * s;
+      const lLegPhysW = 42 * s;
 
       const torso = Bodies.rectangle(cx, cy, torsoSize.drawW * 0.85, torsoSize.drawH * 0.9, {
         ...common,
@@ -402,8 +418,8 @@
         { ...common, renderMeta: { key: 'head', ...headSize, physW: headSize.drawW * 0.88, physH: headSize.drawH * 0.88, z: 5 } }
       );
 
-      // Braccia aperte e distese (~63° verso l'esterno)
-      const openArmAngle = 1.1;
+      // Braccia aperte e distese (~60° verso l'esterno)
+      const openArmAngle = 1.05;
 
       // Braccio destro (sinistra sullo schermo)
       const shRWorld = { x: cx - shoulderX, y: cy + shoulderY };
@@ -459,7 +475,7 @@
 
       // Gamba destra (sinistra sullo schermo)
       const uLegRX = cx - hipX;
-      const uLegRY = cy + hipY + uLegRSize.drawH * 0.36;
+      const uLegRY = cy + hipY + uLegRSize.drawH * 0.38;
       const uLegR = Bodies.rectangle(
         uLegRX, uLegRY, uLegPhysW, uLegRSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'uLegR', ...uLegRSize, physW: uLegPhysW, physH: uLegRSize.drawH * 0.85, z: 1 } }
@@ -474,7 +490,7 @@
 
       // Gamba sinistra (destra sullo schermo)
       const uLegLX = cx + hipX;
-      const uLegLY = cy + hipY + uLegLSize.drawH * 0.36;
+      const uLegLY = cy + hipY + uLegLSize.drawH * 0.38;
       const uLegL = Bodies.rectangle(
         uLegLX, uLegLY, uLegPhysW, uLegLSize.drawH * 0.85,
         { ...common, renderMeta: { key: 'uLegL', ...uLegLSize, physW: uLegPhysW, physH: uLegLSize.drawH * 0.85, z: 1 } }
@@ -518,12 +534,12 @@
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: -hipX, y: hipY },
-          bodyB: uLegR, pointB: { x: 0, y: -uLegRSize.drawH * 0.36 }
+          bodyB: uLegR, pointB: { x: 0, y: -uLegRSize.drawH * 0.38 }
         }),
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: hipX, y: hipY },
-          bodyB: uLegL, pointB: { x: 0, y: -uLegLSize.drawH * 0.36 }
+          bodyB: uLegL, pointB: { x: 0, y: -uLegLSize.drawH * 0.38 }
         }),
         Constraint.create({
           ...jointOpt,
@@ -790,8 +806,8 @@
 
       const stepR = beatDir > 0 ? beatPulse * 38 * s : 0;
       const stepL = beatDir < 0 ? beatPulse * 38 * s : 0;
-      pullTo(lLegR, torso.position.x - 42 * s, torso.position.y + 265 * s - stepR, 0.000014, 0.00015);
-      pullTo(lLegL, torso.position.x + 42 * s, torso.position.y + 265 * s - stepL, 0.000014, 0.00015);
+      pullTo(lLegR, torso.position.x - 40 * s, torso.position.y + 265 * s - stepR, 0.000014, 0.00015);
+      pullTo(lLegL, torso.position.x + 40 * s, torso.position.y + 265 * s - stepL, 0.000014, 0.00015);
     }
 
     function updateFaceExpression() {
@@ -888,7 +904,7 @@
     Object.entries(FILES).forEach(([key, src]) => {
       const img = new Image();
       img.onload = () => {
-        sprites[key] = trimImage(img, CROP_BOTTOM[key] || 1);
+        sprites[key] = trimImage(img, CROP_CONFIG[key]);
         loadedCount++;
         if (loadedCount === totalImages) {
           createWalls();
