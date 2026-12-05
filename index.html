@@ -49,26 +49,74 @@
       letter-spacing: 0.14em;
       font-size: 13px;
       pointer-events: none;
+      z-index: 5;
+    }
+
+    /* Menu collassabile nell'angolo in basso a destra */
+    .menu-dock {
+      position: fixed;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      right: max(16px, env(safe-area-inset-right));
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+      z-index: 20;
+    }
+
+    .menu-toggle {
+      appearance: none;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(20, 23, 29, 0.82);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      color: #fff;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    .menu-toggle:active {
+      transform: scale(0.92);
+    }
+
+    .menu-toggle.open {
+      background: #ff5a36;
+      border-color: #ff7b5c;
     }
 
     .controls {
-      position: fixed;
-      bottom: max(16px, env(safe-area-inset-bottom));
-      left: 50%;
-      transform: translateX(-50%);
       display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      max-width: 96vw;
-      gap: 6px;
-      padding: 8px;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
       border-radius: 20px;
-      background: rgba(20, 23, 29, 0.78);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
+      background: rgba(20, 23, 29, 0.86);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
-      z-index: 10;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      transform-origin: bottom right;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .controls.collapsed {
+      opacity: 0;
+      transform: scale(0.85) translateY(8px);
+      pointer-events: none;
+    }
+
+    .controls-row {
+      display: flex;
+      gap: 6px;
+      justify-content: flex-end;
     }
 
     .btn {
@@ -106,14 +154,21 @@
   <div class="hud-top">SFONDELLO</div>
   <canvas id="stage"></canvas>
 
-  <div class="controls">
-    <button class="btn active" id="btn-auto" title="Espressione automatica">Auto</button>
-    <button class="btn" id="btn-idle">😐</button>
-    <button class="btn" id="btn-panic">😱</button>
-    <button class="btn" id="btn-tongue">😜</button>
-    <button class="btn" id="btn-dance">🎵 Ballo</button>
-    <button class="btn" id="btn-gravity">Gravità: ON</button>
-    <button class="btn" id="btn-reset">Reset</button>
+  <div class="menu-dock">
+    <div class="controls collapsed" id="controls-panel">
+      <div class="controls-row">
+        <button class="btn active" id="btn-auto" title="Espressione automatica">Auto</button>
+        <button class="btn" id="btn-idle">😐</button>
+        <button class="btn" id="btn-panic">😱</button>
+        <button class="btn" id="btn-tongue">😜</button>
+      </div>
+      <div class="controls-row">
+        <button class="btn" id="btn-dance">🎵 Ballo</button>
+        <button class="btn active" id="btn-gravity">Gravità: OFF</button>
+        <button class="btn" id="btn-reset">Reset</button>
+      </div>
+    </div>
+    <button class="menu-toggle" id="btn-menu-toggle" aria-label="Apri menu">⚙️</button>
   </div>
 
   <script>
@@ -141,6 +196,20 @@
     const CROP_BOTTOM = {
       uLegR: 0.72,
       uLegL: 0.72
+    };
+
+    // Ordine di priorità per la presa col dito (testa e braccia prima di gambe e busto)
+    const GRAB_PRIORITY = {
+      head: 6,
+      lArmR: 5,
+      lArmL: 5,
+      uArmR: 4,
+      uArmL: 4,
+      lLegR: 3,
+      lLegL: 3,
+      uLegR: 2,
+      uLegL: 2,
+      torso: 1
     };
 
     const sprites = {};
@@ -212,25 +281,25 @@
     }
 
     const engine = Engine.create();
-    engine.gravity.y = 1.1;
+    // Partenza con Gravità OFF
+    let gravityOn = false;
+    engine.gravity.y = 0;
 
     let walls = [];
     let puppetParts = [];
     let partsByKey = {};
     let puppetComposite = null;
 
-    // Gestione Touch & Mouse nativa (compatibile iPhone / iPad Retina)
     let activePointerId = null;
     let dragConstraint = null;
 
     let homeX = width / 2;
-    let homeY = height * 0.45;
+    let homeY = height * 0.44;
     let puppetScale = 1;
     let neckDist = 120;
 
     let faceMode = 'auto';
     let currentFace = 'head_idle';
-    let gravityOn = true;
 
     // Stato Audio / Modalità Ballo
     let danceMode = false;
@@ -249,7 +318,7 @@
     function createWalls() {
       if (walls.length) World.remove(engine.world, walls);
       const t = 80;
-      const bottomOffset = 92;
+      const bottomOffset = 14; // tutto lo schermo libero in basso
       walls = [
         Bodies.rectangle(width / 2, -t / 2, width + 200, t, { isStatic: true }),
         Bodies.rectangle(width / 2, height - bottomOffset + t / 2, width + 200, t, { isStatic: true }),
@@ -276,10 +345,10 @@
       releaseDrag();
       if (puppetComposite) World.remove(engine.world, puppetComposite);
 
-      const s = Math.min(width / 360, (height - 140) / 565, 1.65);
+      const s = Math.min(width / 380, (height - 80) / 575, 1.65);
       const cx = width / 2;
-      const bottomY = height - 96;
-      const cy = bottomY - 345 * s;
+      const bottomY = height - 28;
+      const cy = bottomY - 355 * s;
 
       puppetScale = s;
       homeX = cx;
@@ -288,7 +357,7 @@
       const group = Body.nextGroup(true);
       const common = {
         collisionFilter: { group },
-        frictionAir: 0.025,
+        frictionAir: 0.035,
         restitution: 0.2
       };
 
@@ -319,51 +388,74 @@
       const uLegKneeY = uLegRSize.drawH * 0.34;
       const lLegKneeY = -lLegRSize.drawH * 0.36;
 
-      const uArmPhysW = 36 * s;
-      const lArmPhysW = 32 * s;
+      const uArmPhysW = 40 * s;
+      const lArmPhysW = 38 * s;
       const uLegPhysW = 54 * s;
       const lLegPhysW = 44 * s;
 
       const torso = Bodies.rectangle(cx, cy, torsoSize.drawW * 0.85, torsoSize.drawH * 0.9, {
         ...common,
-        renderMeta: { key: 'torso', ...torsoSize, z: 4 }
+        renderMeta: { key: 'torso', ...torsoSize, physW: torsoSize.drawW * 0.85, physH: torsoSize.drawH * 0.9, z: 4 }
       });
 
       const head = Bodies.circle(
         cx,
         cy - neckDist,
-        headSize.drawW * 0.42,
-        { ...common, renderMeta: { key: 'head', ...headSize, z: 5 } }
+        headSize.drawW * 0.44,
+        { ...common, renderMeta: { key: 'head', ...headSize, physW: headSize.drawW * 0.88, physH: headSize.drawH * 0.88, z: 5 } }
       );
 
-      // Braccio destro (sinistra sullo schermo)
-      const uArmRX = cx - shoulderX;
-      const uArmRY = cy + shoulderY + uArmRSize.drawH * 0.34;
+      // Angolo di partenza a braccia aperte (~55 gradi verso l'esterno)
+      const openArmAngle = 0.95;
+
+      // Braccio destro (sinistra sullo schermo) aperto verso sinistra
+      const shRWorld = { x: cx - shoulderX, y: cy + shoulderY };
+      const uArmRShLocal = { x: 0, y: -uArmRSize.drawH * 0.34 };
+      const uArmRPos = Vector.sub(shRWorld, Vector.rotate(uArmRShLocal, openArmAngle));
       const uArmR = Bodies.rectangle(
-        uArmRX, uArmRY, uArmPhysW, uArmRSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'uArmR', ...uArmRSize, z: 3 } }
+        uArmRPos.x, uArmRPos.y, uArmPhysW, uArmRSize.drawH * 0.85,
+        {
+          ...common,
+          angle: openArmAngle,
+          renderMeta: { key: 'uArmR', ...uArmRSize, physW: uArmPhysW, physH: uArmRSize.drawH * 0.85, z: 3 }
+        }
       );
 
-      const lArmRX = uArmRX + uArmElbowX - lArmElbowX;
-      const lArmRY = uArmRY + uArmElbowY - lArmElbowY;
+      const elbowRWorld = Vector.add(uArmRPos, Vector.rotate({ x: uArmElbowX, y: uArmElbowY }, openArmAngle));
+      const lArmRElbowLocal = { x: lArmElbowX, y: lArmElbowY };
+      const lArmRPos = Vector.sub(elbowRWorld, Vector.rotate(lArmRElbowLocal, openArmAngle));
       const lArmR = Bodies.rectangle(
-        lArmRX, lArmRY, lArmPhysW, lArmRSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'lArmR', ...lArmRSize, z: 2 } }
+        lArmRPos.x, lArmRPos.y, lArmPhysW, lArmRSize.drawH * 0.85,
+        {
+          ...common,
+          angle: openArmAngle,
+          renderMeta: { key: 'lArmR', ...lArmRSize, physW: lArmPhysW, physH: lArmRSize.drawH * 0.85, z: 2 }
+        }
       );
 
-      // Braccio sinistro (destra sullo schermo)
-      const uArmLX = cx + shoulderX;
-      const uArmLY = cy + shoulderY + uArmLSize.drawH * 0.34;
+      // Braccio sinistro (destra sullo schermo) aperto verso destra
+      const shLWorld = { x: cx + shoulderX, y: cy + shoulderY };
+      const uArmLShLocal = { x: 0, y: -uArmLSize.drawH * 0.34 };
+      const uArmLPos = Vector.sub(shLWorld, Vector.rotate(uArmLShLocal, -openArmAngle));
       const uArmL = Bodies.rectangle(
-        uArmLX, uArmLY, uArmPhysW, uArmLSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'uArmL', ...uArmLSize, z: 3 } }
+        uArmLPos.x, uArmLPos.y, uArmPhysW, uArmLSize.drawH * 0.85,
+        {
+          ...common,
+          angle: -openArmAngle,
+          renderMeta: { key: 'uArmL', ...uArmLSize, physW: uArmPhysW, physH: uArmLSize.drawH * 0.85, z: 3 }
+        }
       );
 
-      const lArmLX = uArmLX - uArmElbowX + lArmElbowX;
-      const lArmLY = uArmLY + uArmElbowY - lArmElbowY;
+      const elbowLWorld = Vector.add(uArmLPos, Vector.rotate({ x: -uArmElbowX, y: uArmElbowY }, -openArmAngle));
+      const lArmLElbowLocal = { x: -lArmElbowX, y: lArmElbowY };
+      const lArmLPos = Vector.sub(elbowLWorld, Vector.rotate(lArmLElbowLocal, -openArmAngle));
       const lArmL = Bodies.rectangle(
-        lArmLX, lArmLY, lArmPhysW, lArmLSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'lArmL', ...lArmLSize, z: 2 } }
+        lArmLPos.x, lArmLPos.y, lArmPhysW, lArmLSize.drawH * 0.85,
+        {
+          ...common,
+          angle: -openArmAngle,
+          renderMeta: { key: 'lArmL', ...lArmLSize, physW: lArmPhysW, physH: lArmLSize.drawH * 0.85, z: 2 }
+        }
       );
 
       // Gamba destra (sinistra sullo schermo)
@@ -371,14 +463,14 @@
       const uLegRY = cy + hipY + uLegRSize.drawH * 0.36;
       const uLegR = Bodies.rectangle(
         uLegRX, uLegRY, uLegPhysW, uLegRSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'uLegR', ...uLegRSize, z: 1 } }
+        { ...common, renderMeta: { key: 'uLegR', ...uLegRSize, physW: uLegPhysW, physH: uLegRSize.drawH * 0.85, z: 1 } }
       );
 
       const lLegRX = uLegRX;
       const lLegRY = uLegRY + uLegKneeY - lLegKneeY;
       const lLegR = Bodies.rectangle(
         lLegRX, lLegRY, lLegPhysW, lLegRSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'lLegR', ...lLegRSize, z: 2 } }
+        { ...common, renderMeta: { key: 'lLegR', ...lLegRSize, physW: lLegPhysW, physH: lLegRSize.drawH * 0.85, z: 2 } }
       );
 
       // Gamba sinistra (destra sullo schermo)
@@ -386,14 +478,14 @@
       const uLegLY = cy + hipY + uLegLSize.drawH * 0.36;
       const uLegL = Bodies.rectangle(
         uLegLX, uLegLY, uLegPhysW, uLegLSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'uLegL', ...uLegLSize, z: 1 } }
+        { ...common, renderMeta: { key: 'uLegL', ...uLegLSize, physW: uLegPhysW, physH: uLegLSize.drawH * 0.85, z: 1 } }
       );
 
       const lLegLX = uLegLX;
       const lLegLY = uLegLY + uLegKneeY - lLegKneeY;
       const lLegL = Bodies.rectangle(
         lLegLX, lLegLY, lLegPhysW, lLegLSize.drawH * 0.85,
-        { ...common, renderMeta: { key: 'lLegL', ...lLegLSize, z: 2 } }
+        { ...common, renderMeta: { key: 'lLegL', ...lLegLSize, physW: lLegPhysW, physH: lLegLSize.drawH * 0.85, z: 2 } }
       );
 
       const jointOpt = { stiffness: 0.9, damping: 0.15, length: 0 };
@@ -407,22 +499,22 @@
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: -shoulderX, y: shoulderY },
-          bodyB: uArmR, pointB: { x: 0, y: -uArmRSize.drawH * 0.34 }
+          bodyB: uArmR, pointB: uArmRShLocal
         }),
         Constraint.create({
           ...jointOpt,
           bodyA: torso, pointA: { x: shoulderX, y: shoulderY },
-          bodyB: uArmL, pointB: { x: 0, y: -uArmLSize.drawH * 0.34 }
+          bodyB: uArmL, pointB: uArmLShLocal
         }),
         Constraint.create({
           ...jointOpt,
           bodyA: uArmR, pointA: { x: uArmElbowX, y: uArmElbowY },
-          bodyB: lArmR, pointB: { x: lArmElbowX, y: lArmElbowY }
+          bodyB: lArmR, pointB: lArmRElbowLocal
         }),
         Constraint.create({
           ...jointOpt,
           bodyA: uArmL, pointA: { x: -uArmElbowX, y: uArmElbowY },
-          bodyB: lArmL, pointB: { x: -lArmElbowX, y: lArmElbowY }
+          bodyB: lArmL, pointB: lArmLElbowLocal
         }),
         Constraint.create({
           ...jointOpt,
@@ -463,23 +555,39 @@
       };
     }
 
-    function findPartAt(point) {
-      // Controllo diretto dal pezzo più in primo piano (z più alto)
-      const reversed = [...puppetParts].reverse();
-      const hits = Query.point(reversed, point);
-      if (hits.length > 0) return hits[0];
+    // Distanza precisa dal rettangolo ruotato del pezzo (0 se il dito è dentro)
+    function distToPart(body, point) {
+      const local = Vector.rotate(Vector.sub(point, body.position), -body.angle);
+      const hw = (body.renderMeta.physW || 40) * 0.55;
+      const hh = (body.renderMeta.physH || 80) * 0.55;
+      const dx = Math.max(Math.abs(local.x) - hw, 0);
+      const dy = Math.max(Math.abs(local.y) - hh, 0);
+      return Math.hypot(dx, dy);
+    }
 
-      // Tolleranza extra per dita su schermo iPhone/iPad (raggio 42px)
-      let closest = null;
-      let minDist = 42;
-      for (const body of reversed) {
-        const d = Vector.magnitude(Vector.sub(point, body.position));
-        if (d < minDist) {
-          minDist = d;
-          closest = body;
+    function findPartAt(point) {
+      // 1. Controllo diretto: se il dito tocca più parti sovrapposte, vince quella con priorità più alta (testa/braccia > gambe/busto)
+      const hits = Query.point(puppetParts, point);
+      if (hits.length > 0) {
+        hits.sort((a, b) => (GRAB_PRIORITY[b.renderMeta.key] || 0) - (GRAB_PRIORITY[a.renderMeta.key] || 0));
+        return hits[0];
+      }
+
+      // 2. Tolleranza touch (28px dal bordo reale dell'arto), scegliendo il più vicino con leggero bonus a testa/braccia
+      let best = null;
+      let bestScore = 28;
+      for (const body of puppetParts) {
+        const d = distToPart(body, point);
+        if (d <= 28) {
+          const prio = GRAB_PRIORITY[body.renderMeta.key] || 0;
+          const score = d - prio * 1.2;
+          if (score < bestScore) {
+            bestScore = score;
+            best = body;
+          }
         }
       }
-      return closest;
+      return best;
     }
 
     function setupPointerControls() {
@@ -500,8 +608,8 @@
           pointA: { x: pt.x, y: pt.y },
           bodyB: body,
           pointB: localPoint,
-          stiffness: 0.25,
-          damping: 0.1,
+          stiffness: 0.28,
+          damping: 0.12,
           length: 0
         });
         World.add(engine.world, dragConstraint);
@@ -653,30 +761,30 @@
       const armEnergy = Math.min(1, smoothEnergy * 1.15 + beatPulse * 0.5);
       const wave = Math.sin(now * 0.011);
 
-      let handRX = torso.position.x - 95 * s;
-      let handRY = torso.position.y + 45 * s;
-      let handLX = torso.position.x + 95 * s;
-      let handLY = torso.position.y + 45 * s;
+      let handRX = torso.position.x - 135 * s;
+      let handRY = torso.position.y + 35 * s;
+      let handLX = torso.position.x + 135 * s;
+      let handLY = torso.position.y + 35 * s;
 
       if (armEnergy > 0.12) {
         if (move === 0) {
           const liftR = beatDir > 0 ? 1 : 0.15;
           const liftL = beatDir < 0 ? 1 : 0.15;
-          handRX = torso.position.x - (105 + 30 * liftR * armEnergy) * s;
-          handRY = torso.position.y + (45 - 175 * liftR * armEnergy) * s;
-          handLX = torso.position.x + (105 + 30 * liftL * armEnergy) * s;
-          handLY = torso.position.y + (45 - 175 * liftL * armEnergy) * s;
+          handRX = torso.position.x - (115 + 30 * liftR * armEnergy) * s;
+          handRY = torso.position.y + (40 - 175 * liftR * armEnergy) * s;
+          handLX = torso.position.x + (115 + 30 * liftL * armEnergy) * s;
+          handLY = torso.position.y + (40 - 175 * liftL * armEnergy) * s;
         } else if (move === 1) {
           const pump = 135 * armEnergy + 45 * beatPulse;
-          handRX = torso.position.x - (115 + wave * 24 * armEnergy) * s;
+          handRX = torso.position.x - (120 + wave * 24 * armEnergy) * s;
           handRY = torso.position.y + (30 - pump) * s;
-          handLX = torso.position.x + (115 - wave * 24 * armEnergy) * s;
+          handLX = torso.position.x + (120 - wave * 24 * armEnergy) * s;
           handLY = torso.position.y + (30 - pump) * s;
         } else {
           const shift = wave * 75 * armEnergy;
-          handRX = torso.position.x - 95 * s + shift;
+          handRX = torso.position.x - 105 * s + shift;
           handRY = torso.position.y - (55 * armEnergy + 35 * beatPulse) * s;
-          handLX = torso.position.x + 95 * s + shift;
+          handLX = torso.position.x + 105 * s + shift;
           handLY = torso.position.y - (55 * armEnergy + 35 * beatPulse) * s;
         }
       }
@@ -735,6 +843,15 @@
       draw();
       requestAnimationFrame(loop);
     }
+
+    // Menu collassabile
+    const menuPanel = document.getElementById('controls-panel');
+    const menuToggle = document.getElementById('btn-menu-toggle');
+    menuToggle.addEventListener('click', () => {
+      const isCollapsed = menuPanel.classList.toggle('collapsed');
+      menuToggle.classList.toggle('open', !isCollapsed);
+      menuToggle.textContent = isCollapsed ? '⚙️' : '✕';
+    });
 
     const faceBtns = {
       auto: document.getElementById('btn-auto'),
